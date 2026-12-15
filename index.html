@@ -110,6 +110,13 @@ input[type=range]{width:100%;accent-color:var(--pink);height:32px}
 #sctl button{pointer-events:auto;min-width:84px}
 #sctl .mid{display:flex;gap:8px}
 #help{position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom) + 130px);transform:translateX(-50%);background:rgba(10,37,64,.85);border-radius:12px;padding:8px 14px;font-size:14px;text-align:center;width:min(92vw,420px);pointer-events:none;transition:opacity 1s}
+.halo{position:absolute;width:0;height:0;pointer-events:none;z-index:2}
+.halo .ring{position:absolute;left:-48px;top:-48px;width:96px;height:96px;border-radius:50%;border:3px solid rgba(255,255,255,.75);box-shadow:0 0 18px rgba(255,255,255,.5),inset 0 0 18px rgba(255,255,255,.3);transition:border-color .15s,box-shadow .15s}
+.halo .dot{position:absolute;left:-17px;top:-17px;width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.85);box-shadow:0 0 16px #fff}
+.halo b{position:absolute;left:0;top:-92px;transform:translateX(-50%);white-space:nowrap;background:rgba(10,37,64,.88);color:#fff;padding:4px 10px;border-radius:10px;font:700 15px "Hanken Grotesk",sans-serif}
+.halo.up .ring{border-color:#8fd3ff;box-shadow:0 0 26px #8fd3ff,inset 0 0 20px rgba(143,211,255,.6)}
+.halo.down .ring{border-color:#ff5c8a;box-shadow:0 0 26px #ff5c8a,inset 0 0 20px rgba(255,92,138,.6)}
+.halo.lt .ring,.halo.rt .ring{border-color:#ffd166;box-shadow:0 0 26px #ffd166,inset 0 0 20px rgba(255,209,102,.6)}
 #fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #shield{display:none;min-width:150px}
 #shield i{display:block;height:8px;border-radius:4px;background:rgba(255,255,255,.2);margin-top:6px;overflow:hidden}
@@ -497,7 +504,7 @@ function tick(t) {
   const rate = dt ? (P.alt - (P.pAlt ?? P.alt)) / dt : 0; P.pAlt = P.alt;
   P.vis = (P.vis || 0) + (clamp(rate * 1.1, -35, 35) - (P.vis || 0)) * Math.min(1, dt * 4);
   const pl = $('plane');
-  pl.style.transform = `rotate(${(-cam.rot).toFixed(1)}deg) translate(${(P.bank * 1.4).toFixed(1)}px, ${(-P.vis * 1.3).toFixed(1)}px) perspective(260px) rotateZ(${(P.bank * 1.2).toFixed(1)}deg) rotateY(${(P.bank * 0.6).toFixed(1)}deg) rotateX(${(-P.vis).toFixed(1)}deg) scale(${(1 + P.vis / 160).toFixed(3)})`;
+  pl.style.transform = `rotate(${(-cam.rot).toFixed(1)}deg) translate(${(P.bank * 0.7).toFixed(1)}px, ${(-P.vis * 0.9).toFixed(1)}px) perspective(260px) rotateZ(${(P.bank * 1.2).toFixed(1)}deg) rotateY(${(P.bank * 0.6).toFixed(1)}deg) rotateX(${(-P.vis).toFixed(1)}deg) scale(${(1 + P.vis / 160).toFixed(3)})`;
   $('hSpd').textContent = Math.round(P.kt) + ' kt';
   $('hAlt').textContent = Math.round(P.alt * 3.28084).toLocaleString() + ' ft';
   $('hAgl').textContent = Math.round(agl * 3.28084).toLocaleString() + ' ft';
@@ -511,6 +518,25 @@ function tick(t) {
 // Two fingers in the top two-thirds move the camera.
 const pts = new Map();
 let g2 = null, touchBank = null;
+const halos = new Map();
+const setHalo = (id, dy = 0) => {
+  const el = halos.get(id), p = pts.get(id); if (!el || !p) return;
+  const ox = clamp(p.x - p.x0, -48, 48), oy = clamp(p.y - p.y0, -48, 48);
+  el.querySelector('.dot').style.transform = `translate(${ox}px,${oy}px)`;
+  const lbl = el.querySelector('b');
+  let cls = 'halo';
+  if (p.z === 'alt') {
+    if (dy < -0.5) { cls += ' up'; lbl.textContent = '▲ Climbing'; }
+    else if (dy > 0.5) { cls += ' down'; lbl.textContent = '▼ Descending'; }
+    else lbl.textContent = 'Altitude ' + Math.round(P.alt * 3.28084).toLocaleString() + ' ft';
+    clearTimeout(el.t); el.t = setTimeout(() => setHalo(id), 180);
+  } else {
+    const b = touchBank || 0;
+    if (b < -2) cls += ' lt'; else if (b > 2) cls += ' rt';
+    lbl.textContent = (b < -2 ? '◀ Left · ' : b > 2 ? 'Right ▶ · ' : '') + Math.round(P.kt) + ' kt';
+  }
+  el.className = cls;
+};
 const camPts = () => [...pts.values()].filter(p => p.z === 'cam');
 const two = () => { const [a, b] = camPts(); return {d: Math.hypot(b.x - a.x, b.y - a.y), ang: Math.atan2(b.y - a.y, b.x - a.x), y: (a.y + b.y) / 2}; };
 const padTop = () => innerHeight * 2 / 3;
@@ -518,7 +544,13 @@ const speedFromY = y => { const f = clamp(1 - (y - padTop()) / (innerHeight - pa
 pad.addEventListener('pointerdown', e => {
   e.preventDefault(); try { pad.setPointerCapture(e.pointerId); } catch (x) {}
   const z = e.clientY > padTop() ? (e.clientX < innerWidth / 2 ? 'alt' : 'steer') : 'cam';
-  pts.set(e.pointerId, {x: e.clientX, y: e.clientY, z, x0: e.clientX});
+  pts.set(e.pointerId, {x: e.clientX, y: e.clientY, z, x0: e.clientX, y0: e.clientY});
+  if (z !== 'cam') {
+    const el = document.createElement('div'); el.className = 'halo';
+    el.innerHTML = '<i class="ring"></i><i class="dot"></i><b></b>';
+    el.style.left = e.clientX + 'px'; el.style.top = e.clientY + 'px';
+    sim.append(el); halos.set(e.pointerId, el); setHalo(e.pointerId);
+  }
   if (z === 'steer') { touchBank = 0; speedFromY(e.clientY); }
   g2 = camPts().length === 2 ? two() : null;
 });
@@ -530,10 +562,12 @@ pad.addEventListener('pointermove', e => {
   if (prev.z === 'alt') {                         // slide up = climb
     const agl = Math.max(30, P.alt - (groundM([P.lng, P.lat]) ?? 0));
     P.alt -= dy * clamp(agl / 250, 0.8, 6);
+    setHalo(e.pointerId, dy);
   } else if (prev.z === 'steer') {
     const dx = cur.x - cur.x0;
     touchBank = Math.abs(dx) < 6 ? 0 : clamp((dx - Math.sign(dx) * 6) * 0.45, -45, 45);
     speedFromY(cur.y);
+    setHalo(e.pointerId);
   } else if (camPts().length === 2 && g2) {
     const n = two();
     cam.zoom = clamp(cam.zoom + Math.log2(n.d / g2.d), -4, 3);
@@ -545,7 +579,7 @@ pad.addEventListener('pointermove', e => {
     P.alt -= dy * 2;
   }
 });
-['pointerup', 'pointercancel'].forEach(ev => pad.addEventListener(ev, e => { const p = pts.get(e.pointerId); if (p && p.z === 'steer') touchBank = null; }));
+['pointerup', 'pointercancel'].forEach(ev => pad.addEventListener(ev, e => { const p = pts.get(e.pointerId); if (p && p.z === 'steer') touchBank = null; const el = halos.get(e.pointerId); if (el) { clearTimeout(el.t); el.remove(); halos.delete(e.pointerId); } }));
 ['pointerup', 'pointercancel'].forEach(ev => pad.addEventListener(ev, e => { pts.delete(e.pointerId); g2 = camPts().length === 2 ? two() : null; }));
 pad.addEventListener('dblclick', () => Object.assign(cam, {zoom: 0, rot: 0, pitch: 0}));
 pad.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = clamp(cam.zoom - e.deltaY * 0.002, -4, 3); }, {passive: false});
