@@ -127,6 +127,10 @@ input[type=range]{width:100%;accent-color:var(--pink);height:32px}
 #over h2{margin:0 0 6px;font-weight:300;font-size:32px}
 #over p{margin:0 0 14px;opacity:.85}
 #over button{margin:4px}
+#thrG{position:absolute;left:12px;bottom:calc(env(safe-area-inset-bottom) + 18px);width:34px;height:28vh;border-radius:17px;background:rgba(10,37,64,.55);border:2px solid rgba(255,255,255,.6);overflow:hidden;pointer-events:none}
+#thrG i{position:absolute;left:0;right:0;bottom:0;background:linear-gradient(#ff5c8a,#8fd3ff)}
+#thrG b{position:absolute;left:0;right:0;top:6px;text-align:center;font-size:11px}
+#thrG small{position:absolute;left:50%;bottom:6px;transform:translateX(-50%) rotate(-90deg);transform-origin:center;font-size:10px;white-space:nowrap;display:none}
 #warn{position:absolute;left:50%;top:38%;transform:translateX(-50%);background:var(--pink);color:#fff;font-weight:700;padding:6px 14px;border-radius:12px;display:none;pointer-events:none}
 </style>
 <section id="sim" hidden>
@@ -137,6 +141,7 @@ input[type=range]{width:100%;accent-color:var(--pink);height:32px}
     <i class="sp"></i><button id="levelBtn" type="button">Level</button><button id="exitSim" type="button">Exit</button>
   </div>
   <div id="warn">LOW</div>
+  <div id="thrG"><i id="thrFill"></i><b id="thrTxt">25%</b><small>Throttle</small></div>
   <svg id="plane" viewBox="0 0 220 120" aria-hidden="true"><path d="M110 20c7 0 10 8 10 22v20l96 18v12l-96-8-4 34 22 10v8l-28-6-28 6v-8l22-10-4-34-96 8V80l96-18V42c0-14 3-22 10-22z" fill="#fff" stroke="#0a2540" stroke-width="4" stroke-linejoin="round"/><circle cx="110" cy="44" r="6" fill="#ff5c8a"/></svg>
   <div id="help"></div>
   <div id="over" hidden><div><h2>Shot down</h2><p id="overMsg"></p><button id="again" type="button">Fly again</button><button id="exit2" type="button">Exit</button></div></div>
@@ -453,12 +458,13 @@ const startSim = async (mode) => {
   if (touch && !tiltOn) tiltOn = await enableTilt();
   const c = map.getCenter();
   const g = groundM(c) ?? 300;
-  Object.assign(P, {lng: c.lng, lat: c.lat, alt: g + 350, hdg: map.getBearing(), kt: 120, bank: 0, vs: 0, pAlt: null, vis: 0});
+  Object.assign(P, {lng: c.lng, lat: c.lat, alt: g + 350, hdg: map.getBearing(), kt: 150, thr: 0.25, bank: 0, pitch: 0, vs: 0, vis: 0});
+  stick = null;
   Object.assign(cam, {zoom: 0, rot: 0, pitch: 0});
   document.querySelectorAll('#sctl .nt').forEach(b => { b.style.display = tiltOn ? 'none' : ''; });
   grav0 = null;
-  help(touch ? 'Bottom third of the screen: left thumb slides up/down to climb or descend. Right thumb slides left/right to turn, and the higher it sits, the faster you fly. Tilting the phone steers too. Two fingers up top move the camera. Bottom-left: slide up/down for speed. Bottom-right: slide up/down for altitude. Two fingers up top move the camera.'
-             : 'Arrow keys turn, ↑ ↓ for altitude, W/S for speed, scroll to zoom, drag for altitude.');
+  help(touch ? 'Flies like most flight sims: tilt the phone left/right to roll and turn, tip the top away to dive, toward you to climb. Left thumb (bottom) is the throttle. Right thumb (bottom) is a joystick if you prefer. Tap Level to re-center the tilt.'
+             : 'Arrow keys fly like a joystick (↑ nose down, ↓ nose up, ← → roll). W/S throttle. Scroll to zoom.');
   $('shield').style.display = combat ? 'block' : 'none';
   if (combat) { resetCombat(); help('Canyon Run: ground turrets are firing at you. Fly low through the valleys and keep turning to dodge. Your shields are strong, but not endless.'); }
   sim.hidden = false;
@@ -478,19 +484,27 @@ const endSim = () => {
   handlers.forEach(k => map[k] && map[k].enable());
   map.easeTo({pitch: 60, zoom: Math.min(map.getZoom(), 13.5), duration: 1200});
 };
-let keyClimb = 0;
 function tick(t) {
   if (!flying) return;
   const dt = fLast ? Math.min(.05, (t - fLast) / 1000) : 0; fLast = t;
-  let bankT = (inp.r - inp.l) * 35;
-  if (touchBank != null) bankT = touchBank;
-  else if (tiltOn && tiltG != null) bankT = Math.abs(tiltG) < 3 ? 0 : clamp((tiltG - Math.sign(tiltG) * 3) * 1.5, -45, 45);
-  P.bank += (bankT - P.bank) * Math.min(1, dt * 3);
-  P.hdg = (P.hdg + P.bank * dt * 0.7 + 360) % 360;
-  let vsT = keyClimb * 25;
-  if (tiltOn && tiltB != null && tiltB0 != null) { const db = tiltB - tiltB0; vsT = Math.abs(db) < 4 ? 0 : clamp((db - Math.sign(db) * 4) * 1.2, -35, 35); }
-  P.vs += (vsT - P.vs) * Math.min(1, dt * 2);
-  P.alt += P.vs * dt * (P.kt / 120);
+  // Controls like most flight sims: roll (left/right) banks and turns, pitch (nose up/down) climbs or
+  // descends, and the throttle sets speed. Source: joystick thumb > phone tilt > keyboard.
+  let rollIn = inp.r - inp.l, pitchIn = keyPitch;
+  if (stick) { rollIn = stick.x; pitchIn = stick.y; }
+  else if (tiltOn && tiltG != null) {
+    const dz = (v, z) => Math.abs(v) < z ? 0 : v - Math.sign(v) * z;
+    rollIn = clamp(dz(tiltG, 3) / 25, -1, 1);
+    pitchIn = clamp(dz(tiltB, 3) / 20, -1, 1);   // tip top edge away = nose down
+  }
+  P.bank += (rollIn * 50 - P.bank) * Math.min(1, dt * 2.5);
+  P.pitch += (pitchIn * 25 - P.pitch) * Math.min(1, dt * 2.5);
+  P.hdg = (P.hdg + Math.tan(P.bank * Math.PI / 180) * 32 * dt + 360) % 360;   // coordinated turn
+  const tgt = 60 + P.thr * 360, sp = Math.sin(P.pitch * Math.PI / 180);
+  P.kt = clamp(P.kt + ((tgt - P.kt) * 0.5 - sp * 70) * dt, 50, 480);          // climbing bleeds speed, diving builds it
+  P.vs = P.kt * 0.5144 * sp * 1.6;
+  P.alt += P.vs * dt;
+  $('thrFill').style.height = (P.thr * 100) + '%';
+  $('thrTxt').textContent = Math.round(P.thr * 100) + '%';
   const d = P.kt * 0.5144 * 3 * dt, h = P.hdg * Math.PI / 180;
   P.lat += d * Math.cos(h) / 111320;
   P.lng += d * Math.sin(h) / (111320 * Math.cos(P.lat * Math.PI / 180));
@@ -499,10 +513,9 @@ function tick(t) {
   if (P.alt > 6000) P.alt = 6000;
   const agl = P.alt - g;
   const zoom = clamp(15.6 - Math.log2(Math.max(agl, 40) / 70) + cam.zoom, 8.5, 17);
-  map.jumpTo({center: [P.lng, P.lat], bearing: P.hdg + cam.rot, pitch: clamp(74 + cam.pitch, 20, 85), zoom});
+  map.jumpTo({center: [P.lng, P.lat], bearing: P.hdg + cam.rot, pitch: clamp(74 + cam.pitch - P.pitch * 0.25, 20, 85), zoom});
   // plane body language: roll into turns, nose up/down with climb/descent, drift toward the turn
-  const rate = dt ? (P.alt - (P.pAlt ?? P.alt)) / dt : 0; P.pAlt = P.alt;
-  P.vis = (P.vis || 0) + (clamp(rate * 1.1, -35, 35) - (P.vis || 0)) * Math.min(1, dt * 4);
+  P.vis = P.pitch;
   const pl = $('plane');
   pl.style.transform = `rotate(${(-cam.rot).toFixed(1)}deg) translate(${(P.bank * 0.7).toFixed(1)}px, ${(-P.vis * 0.9).toFixed(1)}px) perspective(260px) rotateZ(${(P.bank * 1.2).toFixed(1)}deg) rotateY(${(P.bank * 0.6).toFixed(1)}deg) rotateX(${(-P.vis).toFixed(1)}deg) scale(${(1 + P.vis / 160).toFixed(3)})`;
   $('hSpd').textContent = Math.round(P.kt) + ' kt';
@@ -513,37 +526,37 @@ function tick(t) {
   if (combat && !combatStep(dt, t, d, agl)) return;
   fRaf = requestAnimationFrame(tick);
 }
-// Invisible pads in the bottom third: left thumb slides up/down for altitude,
-// right thumb slides left/right to turn, and the higher the right thumb sits the faster you go.
+// Bottom third: left thumb is the throttle lever (slide up = more power), right thumb is a joystick/yoke
+// (left/right = roll, push up = nose down, pull down = nose up), like most mobile flight sims.
 // Two fingers in the top two-thirds move the camera.
 const pts = new Map();
-let g2 = null, touchBank = null;
+let g2 = null, stick = null, keyPitch = 0;
 const halos = new Map();
-const setHalo = (id, dy = 0) => {
+const setHalo = id => {
   const el = halos.get(id), p = pts.get(id); if (!el || !p) return;
-  const ox = clamp(p.x - p.x0, -48, 48), oy = clamp(p.y - p.y0, -48, 48);
-  el.querySelector('.dot').style.transform = `translate(${ox}px,${oy}px)`;
+  const ox = clamp(p.x - p.x0, -60, 60), oy = clamp(p.y - p.y0, -60, 60);
+  el.querySelector('.dot').style.transform = p.z === 'thr' ? `translate(0px,${oy}px)` : `translate(${ox}px,${oy}px)`;
   const lbl = el.querySelector('b');
   let cls = 'halo';
-  if (p.z === 'alt') {
-    if (dy < -0.5) { cls += ' up'; lbl.textContent = '▲ Climbing'; }
-    else if (dy > 0.5) { cls += ' down'; lbl.textContent = '▼ Descending'; }
-    else lbl.textContent = 'Altitude ' + Math.round(P.alt * 3.28084).toLocaleString() + ' ft';
-    clearTimeout(el.t); el.t = setTimeout(() => setHalo(id), 180);
-  } else {
-    const b = touchBank || 0;
-    if (b < -2) cls += ' lt'; else if (b > 2) cls += ' rt';
-    lbl.textContent = (b < -2 ? '◀ Left · ' : b > 2 ? 'Right ▶ · ' : '') + Math.round(P.kt) + ' kt';
+  if (p.z === 'thr') {
+    lbl.textContent = 'Throttle ' + Math.round(P.thr * 100) + '% · ' + Math.round(P.kt) + ' kt';
+    if (p.dy < -0.3) cls += ' up'; else if (p.dy > 0.3) cls += ' down';
+  } else if (stick) {
+    const parts = [];
+    if (stick.y < -0.12) { parts.push('▼ Nose down'); cls += ' down'; }
+    else if (stick.y > 0.12) { parts.push('▲ Nose up'); cls += ' up'; }
+    if (stick.x < -0.12) { parts.push('◀ Roll left'); if (!/up|down/.test(cls)) cls += ' lt'; }
+    else if (stick.x > 0.12) { parts.push('Roll right ▶'); if (!/up|down/.test(cls)) cls += ' rt'; }
+    lbl.textContent = parts.join(' · ') || 'Level';
   }
   el.className = cls;
 };
 const camPts = () => [...pts.values()].filter(p => p.z === 'cam');
 const two = () => { const [a, b] = camPts(); return {d: Math.hypot(b.x - a.x, b.y - a.y), ang: Math.atan2(b.y - a.y, b.x - a.x), y: (a.y + b.y) / 2}; };
 const padTop = () => innerHeight * 2 / 3;
-const speedFromY = y => { const f = clamp(1 - (y - padTop()) / (innerHeight - padTop()), 0, 1); P.kt = 60 + f * 360; };
 pad.addEventListener('pointerdown', e => {
   e.preventDefault(); try { pad.setPointerCapture(e.pointerId); } catch (x) {}
-  const z = e.clientY > padTop() ? (e.clientX < innerWidth / 2 ? 'alt' : 'steer') : 'cam';
+  const z = e.clientY > padTop() ? (e.clientX < innerWidth / 2 ? 'thr' : 'stick') : 'cam';
   pts.set(e.pointerId, {x: e.clientX, y: e.clientY, z, x0: e.clientX, y0: e.clientY});
   if (z !== 'cam') {
     const el = document.createElement('div'); el.className = 'halo';
@@ -551,7 +564,7 @@ pad.addEventListener('pointerdown', e => {
     el.style.left = e.clientX + 'px'; el.style.top = e.clientY + 'px';
     sim.append(el); halos.set(e.pointerId, el); setHalo(e.pointerId);
   }
-  if (z === 'steer') { touchBank = 0; speedFromY(e.clientY); }
+  if (z === 'stick') stick = {x: 0, y: 0};
   g2 = camPts().length === 2 ? two() : null;
 });
 pad.addEventListener('pointermove', e => {
@@ -559,14 +572,12 @@ pad.addEventListener('pointermove', e => {
   const cur = {...prev, x: e.clientX, y: e.clientY};
   pts.set(e.pointerId, cur);
   const dy = cur.y - prev.y;
-  if (prev.z === 'alt') {                         // slide up = climb
-    const agl = Math.max(30, P.alt - (groundM([P.lng, P.lat]) ?? 0));
-    P.alt -= dy * clamp(agl / 250, 0.8, 6);
-    setHalo(e.pointerId, dy);
-  } else if (prev.z === 'steer') {
-    const dx = cur.x - cur.x0;
-    touchBank = Math.abs(dx) < 6 ? 0 : clamp((dx - Math.sign(dx) * 6) * 0.45, -45, 45);
-    speedFromY(cur.y);
+  if (prev.z === 'thr') {                         // slide up = more throttle
+    P.thr = clamp(P.thr - dy / 220, 0, 1);
+    cur.dy = dy; setHalo(e.pointerId);
+    clearTimeout(cur.t); cur.t = setTimeout(() => { cur.dy = 0; setHalo(e.pointerId); }, 180);
+  } else if (prev.z === 'stick') {
+    stick = {x: clamp((cur.x - cur.x0) / 60, -1, 1), y: clamp((cur.y - cur.y0) / 60, -1, 1)};
     setHalo(e.pointerId);
   } else if (camPts().length === 2 && g2) {
     const n = two();
@@ -575,11 +586,9 @@ pad.addEventListener('pointermove', e => {
     cam.rot = (cam.rot - da + 540) % 360 - 180;
     cam.pitch = clamp(cam.pitch - (n.y - g2.y) * 0.25, -55, 11);
     g2 = n;
-  } else if (!('ontouchstart' in window)) {      // mouse drag on desktop = altitude
-    P.alt -= dy * 2;
   }
 });
-['pointerup', 'pointercancel'].forEach(ev => pad.addEventListener(ev, e => { const p = pts.get(e.pointerId); if (p && p.z === 'steer') touchBank = null; const el = halos.get(e.pointerId); if (el) { clearTimeout(el.t); el.remove(); halos.delete(e.pointerId); } }));
+['pointerup', 'pointercancel'].forEach(ev => pad.addEventListener(ev, e => { const p = pts.get(e.pointerId); if (p && p.z === 'stick') stick = null; const el = halos.get(e.pointerId); if (el) { clearTimeout(el.t); el.remove(); halos.delete(e.pointerId); } }));
 ['pointerup', 'pointercancel'].forEach(ev => pad.addEventListener(ev, e => { pts.delete(e.pointerId); g2 = camPts().length === 2 ? two() : null; }));
 pad.addEventListener('dblclick', () => Object.assign(cam, {zoom: 0, rot: 0, pitch: 0}));
 pad.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = clamp(cam.zoom - e.deltaY * 0.002, -4, 3); }, {passive: false});
@@ -602,13 +611,13 @@ const keys = {ArrowLeft: 'l', ArrowRight: 'r', a: 'l', d: 'r'};
 addEventListener('keydown', e => {
   if (!flying) return;
   if (keys[e.key]) { inp[keys[e.key]] = 1; e.preventDefault(); }
-  if (e.key === 'ArrowUp') { keyClimb = 1; e.preventDefault(); }
-  if (e.key === 'ArrowDown') { keyClimb = -1; e.preventDefault(); }
-  if (e.key === 'w' || e.key === '+') P.kt = clamp(P.kt + 30, 60, 420);
-  if (e.key === 's' || e.key === '-') P.kt = clamp(P.kt - 30, 60, 420);
+  if (e.key === 'ArrowUp') { keyPitch = -1; e.preventDefault(); }
+  if (e.key === 'ArrowDown') { keyPitch = 1; e.preventDefault(); }
+  if (e.key === 'w' || e.key === '+') P.thr = clamp(P.thr + 0.1, 0, 1);
+  if (e.key === 's' || e.key === '-') P.thr = clamp(P.thr - 0.1, 0, 1);
   if (e.key === 'Escape') endSim();
 });
-addEventListener('keyup', e => { if (keys[e.key]) inp[keys[e.key]] = 0; if (e.key === 'ArrowUp' || e.key === 'ArrowDown') keyClimb = 0; });
+addEventListener('keyup', e => { if (keys[e.key]) inp[keys[e.key]] = 0; if (e.key === 'ArrowUp' || e.key === 'ArrowDown') keyPitch = 0; });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && flying) { flying = false; cancelAnimationFrame(fRaf); }
   else if (!document.hidden && !sim.hidden && $('over').hidden && !flying) { flying = true; fLast = 0; fRaf = requestAnimationFrame(tick); }
