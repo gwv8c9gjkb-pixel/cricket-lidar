@@ -936,7 +936,7 @@ const explode = (ll, big) => {
 const dropBomb = () => {
   if (!flying) return;
   // launched forward and slightly down so it lands well out in front of the plane, where you can see it
-  const v = P.kt * 0.5144 * plane.warp + 380, a = (P.pitch - 14) * Math.PI / 180;
+  const v = P.kt * 0.5144 * plane.warp + 600, a = (P.pitch - 4) * Math.PI / 180;
   bombs.push({lng: P.lng, lat: P.lat, alt: P.alt - 4, hdg: P.hdg, vh: v * Math.cos(a), vz: v * Math.sin(a), alt0: P.alt, trail: [], t0: performance.now()});
 };
 const clearWeapons = () => { shots = []; bombs = []; booms = []; gunOn = false; boostOn = false; rollT0 = 0; $('flame').style.display = 'none'; };
@@ -967,7 +967,7 @@ function weaponsStep(dt, now) {
   });
   // bombs fall with gravity, keep their forward speed
   bombs = bombs.filter(b => {
-    b.vz -= 30 * dt;
+    b.vz -= 20 * dt;
     b.alt += b.vz * dt;
     [b.lng, b.lat] = offset(b.lng, b.lat, b.hdg, b.vh * dt);
     const g = groundAt([b.lng, b.lat]);
