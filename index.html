@@ -173,7 +173,7 @@ const style = {
   },
   glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
   layers: [
-    {id: 'bg', type: 'background', paint: {'background-color': '#0a2540'}},
+    {id: 'bg', type: 'background', paint: {'background-color': '#d6eaf8'}},
     {id: 'photo', type: 'raster', source: 'photo', layout: {visibility: 'none'}},
     {id: 'tint', type: 'raster', source: 'tint', layout: {visibility: 'none'}},
     {id: 'slope', type: 'raster', source: 'slope', layout: {visibility: 'none'}},
@@ -190,7 +190,7 @@ const style = {
     {id: 'contour', type: 'raster', source: 'contour', layout: {visibility: 'none'}}
   ],
   terrain: {source: 'dem', exaggeration: 1.5},
-  sky: {'sky-color': '#8fd3ff', 'horizon-color': '#dcefff', 'fog-color': '#0a2540', 'sky-horizon-blend': .5, 'horizon-fog-blend': .6, 'fog-ground-blend': .7}
+  sky: {'sky-color': '#8fd3ff', 'horizon-color': '#dcefff', 'fog-color': '#d6eaf8', 'sky-horizon-blend': .6, 'horizon-fog-blend': .8, 'fog-ground-blend': .55}
 };
 
 const map = new maplibregl.Map({
