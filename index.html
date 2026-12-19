@@ -935,7 +935,9 @@ const explode = (ll, big) => {
 };
 const dropBomb = () => {
   if (!flying) return;
-  bombs.push({lng: P.lng, lat: P.lat, alt: P.alt - 4, hdg: P.hdg, vh: P.kt * 0.5144 * plane.warp, vz: P.vs, alt0: P.alt, t0: performance.now()});
+  // launched forward and slightly down so it lands well out in front of the plane, where you can see it
+  const v = P.kt * 0.5144 * plane.warp + 380, a = (P.pitch - 14) * Math.PI / 180;
+  bombs.push({lng: P.lng, lat: P.lat, alt: P.alt - 4, hdg: P.hdg, vh: v * Math.cos(a), vz: v * Math.sin(a), alt0: P.alt, trail: [], t0: performance.now()});
 };
 const clearWeapons = () => { shots = []; bombs = []; booms = []; gunOn = false; boostOn = false; rollT0 = 0; $('flame').style.display = 'none'; };
 function weaponsStep(dt, now) {
@@ -970,11 +972,17 @@ function weaponsStep(dt, now) {
     [b.lng, b.lat] = offset(b.lng, b.lat, b.hdg, b.vh * dt);
     const g = groundAt([b.lng, b.lat]);
     if (b.alt <= g) { explode([b.lng, b.lat], true); return false; }
-    const gp = map.project([b.lng, b.lat]);
+    // screen spot: between the plane and the ground point under the bomb, by how far it has dropped
     const f = clamp((b.alt0 - b.alt) / Math.max(1, b.alt0 - g), 0, 1);
-    const x = px + (gp.x - px) * f, y = py + (gp.y - py) * f;
+    b.trail.push([b.lng, b.lat, f]); if (b.trail.length > 40) b.trail.shift();
+    const spot = q => { const gp = map.project([q[0], q[1]]); return [px + (gp.x - px) * q[2], py + (gp.y - py) * q[2]]; };
+    ctx.strokeStyle = 'rgba(235,235,235,.7)'; ctx.lineWidth = 3; ctx.beginPath();
+    b.trail.forEach((q, i) => { const [x, y] = spot(q); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke();
+    const [x, y] = spot([b.lng, b.lat, f]);
+    ctx.fillStyle = '#ff7a1a'; ctx.shadowColor = '#ffb020'; ctx.shadowBlur = 14;
+    ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
     ctx.fillStyle = '#1b1b1b'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.ellipse(x, y, 4, 8, 0, 0, 7); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(x, y, 3.5, 6, 0, 0, 7); ctx.fill(); ctx.stroke();
     return true;
   });
   // explosions: flash, fireball, smoke and flying debris
