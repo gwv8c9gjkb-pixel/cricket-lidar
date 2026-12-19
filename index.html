@@ -15,7 +15,7 @@
 <meta name="claude:search" content="Cricket LIDAR is an interactive 3D map of Virginia built from USGS LiDAR elevation data. Zoom, tilt and turn the landscape, show rivers and streams in blue, turn on streets and town names, show hiking trails, switch between bare-earth LiDAR relief, color elevation, slope and satellite views, jump to scenic spots, fly a simple flight simulator over the 3D terrain, and play Canyon Run, dodging laser fire from ground turrets. Looks like a dark, full-screen terrain explorer in the style of Google Earth.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;500;700&display=swap" rel="stylesheet">
-<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<link href="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.css" rel="stylesheet">
 <style>
 :root{--sea:#0a2540;--sky:#8fd3ff;--pink:#ff5c8a;--ink:#fff;--panel:rgba(10,37,64,.92)}
 *{box-sizing:border-box;min-width:0}
@@ -105,7 +105,7 @@ input[type=range]{width:100%;accent-color:var(--pink);height:32px}
 #hud span b{display:block;font-size:18px;color:var(--sky)}
 #hud .sp{flex:1}
 #hud button{pointer-events:auto;min-height:44px}
-#plane{position:absolute;left:50%;top:56%;width:64px;margin-left:-32px;margin-top:-17px;opacity:.55;filter:drop-shadow(0 6px 6px rgba(0,0,0,.45));pointer-events:none}
+#plane{position:absolute;left:50%;top:60%;width:64px;margin-left:-32px;margin-top:-17px;opacity:.55;filter:drop-shadow(0 6px 6px rgba(0,0,0,.45));pointer-events:none}
 #sctl{display:none!important;position:absolute;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 70px);display:flex;gap:8px;justify-content:space-between;pointer-events:none}
 #sctl button{pointer-events:auto;min-width:84px}
 #sctl .mid{display:flex;gap:8px}
@@ -152,7 +152,7 @@ input[type=range]{width:100%;accent-color:var(--pink);height:32px}
   </div>
 </section>
 
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
 <script>
 {
 const usgs = fn => 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/exportImage?bbox={bbox-epsg-3857}&bboxSR=102100&imageSR=102100&size=512,512&format=jpgpng&f=image&renderingRule=' + encodeURIComponent(JSON.stringify({rasterFunction: fn}));
@@ -469,6 +469,9 @@ const startSim = async (mode) => {
   const c = map.getCenter();
   const g = groundM(c) ?? 300;
   Object.assign(P, {lng: c.lng, lat: c.lat, alt: g + 350, hdg: map.getBearing(), kt: 150, thr: 0.25, bank: 0, pitch: 0, vs: 0, vis: 0});
+  P.gS = g;
+  if (map.setCenterClampedToGround) map.setCenterClampedToGround(false);
+  map.setPadding({top: innerHeight * 0.2, bottom: 0, left: 0, right: 0});
   stick = null;
   Object.assign(cam, {zoom: 0, rot: 0, pitch: 0});
   document.querySelectorAll('#sctl .nt').forEach(b => { b.style.display = tiltOn ? 'none' : ''; });
@@ -492,7 +495,9 @@ const endSim = () => {
   document.querySelector('header').style.display = '';
   $('panel').style.display = '';
   handlers.forEach(k => map[k] && map[k].enable());
-  map.easeTo({pitch: 60, zoom: Math.min(map.getZoom(), 13.5), duration: 1200});
+  if (map.setCenterClampedToGround) map.setCenterClampedToGround(true);
+  map.setPadding({top: 0, bottom: 0, left: 0, right: 0});
+  map.easeTo({roll: 0, pitch: 60, zoom: Math.min(map.getZoom(), 13.5), duration: 1200});
 };
 function tick(t) {
   if (!flying) return;
@@ -506,12 +511,12 @@ function tick(t) {
     rollIn = clamp(dz(tiltG, 3) / 25, -1, 1);
     pitchIn = clamp(dz(tiltB, 3) / 20, -1, 1);   // tip top edge away = nose down
   }
-  P.bank += (rollIn * 50 - P.bank) * Math.min(1, dt * 2.5);
-  P.pitch += (pitchIn * 25 - P.pitch) * Math.min(1, dt * 2.5);
-  P.hdg = (P.hdg + Math.tan(P.bank * Math.PI / 180) * 32 * dt + 360) % 360;   // coordinated turn
+  P.bank += (rollIn * 45 - P.bank) * Math.min(1, dt * 1.6);
+  P.pitch += (pitchIn * 15 - P.pitch) * Math.min(1, dt * 1.4);   // gentle, plane-like pitch
+  P.hdg = (P.hdg + Math.tan(P.bank * Math.PI / 180) * 22 * dt + 360) % 360;   // coordinated turn
   const tgt = 60 + P.thr * 360, sp = Math.sin(P.pitch * Math.PI / 180);
-  P.kt = clamp(P.kt + ((tgt - P.kt) * 0.5 - sp * 70) * dt, 50, 480);          // climbing bleeds speed, diving builds it
-  P.vs = P.kt * 0.5144 * sp * 1.6;
+  P.kt = clamp(P.kt + ((tgt - P.kt) * 0.35 - sp * 45) * dt, 50, 480);          // climbing bleeds speed, diving builds it
+  P.vs += (P.kt * 0.5144 * sp * 1.1 - P.vs) * Math.min(1, dt * 2);
   P.alt += P.vs * dt;
   $('thrFill').style.height = (P.thr * 100) + '%';
   $('thrTxt').textContent = Math.round(P.thr * 100) + '%';
@@ -522,12 +527,22 @@ function tick(t) {
   if (P.alt < g + 25) P.alt = g + 25;           // never crash: skim over the ridge instead
   if (P.alt > 6000) P.alt = 6000;
   const agl = P.alt - g;
-  const zoom = clamp(15.6 - Math.log2(Math.max(agl, 40) / 70) + cam.zoom, 8.5, 17);
-  map.jumpTo({center: [P.lng, P.lat], bearing: P.hdg + cam.rot, pitch: clamp(74 + cam.pitch - P.pitch * 0.25, 20, 85), zoom});
+  // Chase camera: follows the plane at its altitude, looks out toward the horizon, smoothed so bumps in
+  // the terrain below don't make it bob.
+  P.gS += (g - P.gS) * Math.min(1, dt * 0.8);
+  const aglS = Math.max(30, P.alt - P.gS), ex = map.getTerrain()?.exaggeration || 1;
+  if (map.setCenterClampedToGround) {
+    const zoom = clamp(15.4 - 0.5 * Math.log2(Math.max(aglS, 100) / 300) + cam.zoom, 11, 17.5);
+    map.jumpTo({center: [P.lng, P.lat], elevation: P.alt * ex, bearing: P.hdg + cam.rot, roll: P.bank * 0.35,
+      pitch: clamp(79 + P.pitch * 0.5 + cam.pitch, 40, 85), zoom});
+  } else {
+    const zoom = clamp(15.6 - Math.log2(Math.max(aglS, 40) / 70) + cam.zoom, 8.5, 17);
+    map.jumpTo({center: [P.lng, P.lat], bearing: P.hdg + cam.rot, pitch: clamp(78 + P.pitch * 0.5 + cam.pitch, 20, 85), zoom});
+  }
   // plane body language: roll into turns, nose up/down with climb/descent, drift toward the turn
   P.vis = P.pitch;
   const pl = $('plane');
-  pl.style.transform = `rotate(${(-cam.rot).toFixed(1)}deg) translate(${(P.bank * 0.7).toFixed(1)}px, ${(-P.vis * 0.9).toFixed(1)}px) perspective(260px) rotateZ(${(P.bank * 1.2).toFixed(1)}deg) rotateY(${(P.bank * 0.6).toFixed(1)}deg) rotateX(${(-P.vis).toFixed(1)}deg) scale(${(1 + P.vis / 160).toFixed(3)})`;
+  pl.style.transform = `rotate(${(-cam.rot).toFixed(1)}deg) translate(${(P.bank * 0.7).toFixed(1)}px, ${(-P.vis * 0.9).toFixed(1)}px) perspective(260px) rotateZ(${(P.bank * 0.9).toFixed(1)}deg) rotateY(${(P.bank * 0.6).toFixed(1)}deg) rotateX(${(-P.vis).toFixed(1)}deg) scale(${(1 + P.vis / 160).toFixed(3)})`;
   $('hSpd').textContent = Math.round(P.kt) + ' kt';
   $('hAlt').textContent = Math.round(P.alt * 3.28084).toLocaleString() + ' ft';
   $('hAgl').textContent = Math.round(agl * 3.28084).toLocaleString() + ' ft';
@@ -638,7 +653,7 @@ const fx = $('fx'), ctx = fx.getContext('2d');
 let turrets = [], bolts = [], sparks = [], hp = 100, shake = 0, flash = 0, miles = 0, dodged = 0, lastAlt = 0, altRate = 0;
 const sizeFx = () => { const r = devicePixelRatio || 1; fx.width = innerWidth * r; fx.height = innerHeight * r; ctx.setTransform(r, 0, 0, r, 0, 0); };
 addEventListener('resize', sizeFx);
-const planeXY = () => [innerWidth / 2, innerHeight * 0.56];
+const planeXY = () => [innerWidth / 2, innerHeight * 0.6];
 const toLocal = ll => {
   const dy = (ll[1] - P.lat) * 111320, dx = (ll[0] - P.lng) * 111320 * Math.cos(P.lat * Math.PI / 180), h = P.hdg * Math.PI / 180;
   return {f: dx * Math.sin(h) + dy * Math.cos(h), s: dx * Math.cos(h) - dy * Math.sin(h)};
