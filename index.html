@@ -235,7 +235,7 @@ const map = new maplibregl.Map({
   center: [-79.94, 37.27], zoom: 12.3, pitch: 60, bearing: 20,
   maxPitch: 85, maxBounds: [[-86, 34.5], [-73, 41.5]], minZoom: 6,
   attributionControl: {compact: true},
-  pixelRatio: Math.min(devicePixelRatio || 1, 2), fadeDuration: 0, maxTileCacheSize: 1200, refreshExpiredTiles: false
+  pixelRatio: Math.min(devicePixelRatio || 1, 2), fadeDuration: 0, refreshExpiredTiles: false
 });
 map.addControl(new maplibregl.NavigationControl({visualizePitch: true}), 'top-right');
 map.addControl(new maplibregl.GeolocateControl({fitBoundsOptions: {maxZoom: 14}}), 'top-right');
