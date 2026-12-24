@@ -172,7 +172,7 @@ input[type=range]{width:100%;accent-color:var(--pink);height:32px}
   </div>
   <div id="warn">LOW</div>
   <div id="thrG"><i id="thrFill"></i><b id="thrTxt">25%</b><small>Throttle</small></div>
-  <div id="wpn"><button id="boostBtn" class="sh" type="button">BOOST</button><button id="rollBtn" class="sh" type="button">ROLL</button><button id="gunBtn" type="button">GUNS</button><button id="bombBtn" type="button">BOMB</button></div>
+  <div id="wpn"><button id="boostBtn" class="sh" type="button">BOOST</button><button id="rollBtn" class="sh" type="button">ROLL</button><button id="gunBtn" type="button">GUNS</button><button id="bombBtn" type="button">MISSILE</button></div>
   <div id="flame"></div>
   <svg id="plane" viewBox="0 0 220 120" aria-hidden="true"><path d="M110 20c7 0 10 8 10 22v20l96 18v12l-96-8-4 34 22 10v8l-28-6-28 6v-8l22-10-4-34-96 8V80l96-18V42c0-14 3-22 10-22z" fill="#fff" stroke="#0a2540" stroke-width="4" stroke-linejoin="round"/><circle cx="110" cy="44" r="6" fill="#ff5c8a"/></svg>
   <div id="help"></div>
@@ -609,8 +609,8 @@ const startSim = async (mode) => {
   Object.assign(cam, {zoom: 0, rot: 0, pitch: 0});
   document.querySelectorAll('#sctl .nt').forEach(b => { b.style.display = tiltOn ? 'none' : ''; });
   grav0 = null;
-  help(touch ? 'Tilt the phone to fly: left/right to roll and turn, top away to dive, toward you to climb. Left thumb: GUNS (hold) and BOMB (tap); slide the gauge on the left edge for throttle. Right thumb: optional joystick. Tap Level to re-center.'
-             : 'Arrow keys fly like a joystick (↑ nose down, ↓ nose up, ← → roll). W/S throttle. Space = guns, B = bomb. Scroll to zoom.');
+  help(touch ? 'Tilt the phone to fly: left/right to roll and turn, top away to dive, toward you to climb. Left thumb: GUNS (hold) and MISSILE (tap); slide the gauge on the left edge for throttle. Right thumb: optional joystick. Tap Level to re-center.'
+             : 'Arrow keys fly like a joystick (↑ nose down, ↓ nose up, ← → roll). W/S throttle. Space = guns, B = missile. Scroll to zoom.');
   $('shield').style.display = combat ? 'block' : 'none';
   if (combat) { resetCombat(); help('Canyon Run: ground turrets are firing at you. Fly low through the valleys and keep turning to dodge. Your shields are strong, but not endless.'); }
   if (!home) setHome({lng: P.lng, lat: P.lat});
@@ -938,11 +938,11 @@ const explode = (ll, big) => {
     });
   }
 };
-const dropBomb = () => {
+const dropBomb = () => {                      // fires a missile straight ahead along the nose
   if (!flying) return;
-  // launched forward and slightly down so it lands well out in front of the plane, where you can see it
-  const v = P.kt * 0.5144 * plane.warp + 600, a = (P.pitch - 4) * Math.PI / 180;
-  bombs.push({lng: P.lng, lat: P.lat, alt: P.alt - 4, hdg: P.hdg, vh: v * Math.cos(a), vz: v * Math.sin(a), alt0: P.alt, trail: [], t0: performance.now()});
+  const v = P.kt * 0.5144 * plane.warp + 250, a = (P.pitch - 1.5) * Math.PI / 180;
+  bombs.push({lng: P.lng, lat: P.lat, alt: P.alt - 3, hdg: P.hdg, v, a, side: (bombs.length % 2 ? 1 : -1), trail: [], t0: performance.now(), dist: 0});
+  if (navigator.vibrate) try { navigator.vibrate(25); } catch (e) {}
 };
 const clearWeapons = () => { shots = []; bombs = []; booms = []; gunOn = false; boostOn = false; rollT0 = 0; $('flame').style.display = 'none'; };
 function weaponsStep(dt, now) {
@@ -970,24 +970,51 @@ function weaponsStep(dt, now) {
     ctx.shadowBlur = 0;
     return true;
   });
-  // bombs fall with gravity, keep their forward speed
+  // missiles: accelerate along the nose, curve slightly down, and (in Canyon Run) steer toward the nearest turret ahead.
+  // Screen position of something in the air: its ground spot, raised by its height, scaled the same way the plane is.
+  const pg = map.project([P.lng, P.lat]);
+  const hz = map.project(offset(P.lng, P.lat, P.hdg, 60000)).y;
+  const aglP = Math.max(5, P.alt - groundAt([P.lng, P.lat]));
+  const lift = (lng, lat, hgt) => {
+    const gp = map.project([lng, lat]);
+    const k = (py - pg.y) / aglP * ((gp.y - hz) / Math.max(1, pg.y - hz));
+    return [gp.x, gp.y + k * hgt];
+  };
   bombs = bombs.filter(b => {
-    b.vz -= 20 * dt;
-    b.alt += b.vz * dt;
-    [b.lng, b.lat] = offset(b.lng, b.lat, b.hdg, b.vh * dt);
+    const age = (now - b.t0) / 1000;
+    b.v += 260 * dt;                                 // rocket motor
+    b.a -= 0.035 * dt;                                // gentle droop
+    if (combat && turrets.length) {                   // lock on to the closest turret in front
+      let best = null, bd = 1e9;
+      for (const t of turrets) {
+        const dx = (t.ll[0] - b.lng) * 111320 * Math.cos(b.lat * Math.PI / 180), dy = (t.ll[1] - b.lat) * 111320;
+        const d = Math.hypot(dx, dy), brg = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+        const off = ((brg - b.hdg + 540) % 360) - 180;
+        if (Math.abs(off) < 30 && d < 5000 && d < bd) { bd = d; best = {off, d, g: groundAt(t.ll)}; }
+      }
+      if (best) { b.hdg += clamp(best.off, -90 * dt, 90 * dt); const want = Math.atan2(best.g - b.alt, best.d); b.a += clamp(want - b.a, -0.8 * dt, 0.8 * dt); }
+    }
+    const step = b.v * dt;
+    b.alt += step * Math.sin(b.a);
+    [b.lng, b.lat] = offset(b.lng, b.lat, b.hdg, step * Math.cos(b.a));
+    b.dist += step;
     const g = groundAt([b.lng, b.lat]);
     if (b.alt <= g) { explode([b.lng, b.lat], true); return false; }
-    // screen spot: between the plane and the ground point under the bomb, by how far it has dropped
-    const f = clamp((b.alt0 - b.alt) / Math.max(1, b.alt0 - g), 0, 1);
-    b.trail.push([b.lng, b.lat, f]); if (b.trail.length > 40) b.trail.shift();
-    const spot = q => { const gp = map.project([q[0], q[1]]); return [px + (gp.x - px) * q[2], py + (gp.y - py) * q[2]]; };
-    ctx.strokeStyle = 'rgba(235,235,235,.7)'; ctx.lineWidth = 3; ctx.beginPath();
-    b.trail.forEach((q, i) => { const [x, y] = spot(q); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke();
-    const [x, y] = spot([b.lng, b.lat, f]);
-    ctx.fillStyle = '#ff7a1a'; ctx.shadowColor = '#ffb020'; ctx.shadowBlur = 14;
-    ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
-    ctx.fillStyle = '#1b1b1b'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.ellipse(x, y, 3.5, 6, 0, 0, 7); ctx.fill(); ctx.stroke();
+    if (age > 7 || b.dist > 12000) { return false; }
+    b.trail.push([b.lng, b.lat, b.alt - g]); if (b.trail.length > 45) b.trail.shift();
+    // smoke trail
+    ctx.lineCap = 'round';
+    for (let i = 1; i < b.trail.length; i++) {
+      const [x0, y0] = lift(...b.trail[i - 1]), [x1, y1] = lift(...b.trail[i]);
+      ctx.strokeStyle = `rgba(230,230,230,${(0.65 * i / b.trail.length).toFixed(2)})`; ctx.lineWidth = 2 + 4 * i / b.trail.length;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    }
+    let [x, y] = lift(b.lng, b.lat, b.alt - g);
+    if (age < 0.25) { const f = age / 0.25; x = px + b.side * 18 + (x - px - b.side * 18) * f; y = py + 8 + (y - py - 8) * f; }  // leave from under the wing
+    // exhaust flame + body
+    ctx.fillStyle = 'rgba(255,170,40,.9)'; ctx.shadowColor = '#ffb020'; ctx.shadowBlur = 18;
+    ctx.beginPath(); ctx.arc(x, y, 6 + Math.random() * 3, 0, 7); ctx.fill(); ctx.shadowBlur = 0;
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, 2.5, 0, 7); ctx.fill();
     return true;
   });
   // explosions: flash, fireball, smoke and flying debris
